@@ -1,0 +1,39 @@
+{
+  "name": "rememory",
+  "version": "0.1.0",
+  "description": "Local stdio MCP server, CLI, and Web GUI providing shared, durable project memory across independent T3 Code threads and AI coding providers.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gravyxbt/rememory.git"
+  },
+  "homepage": "https://github.com/gravyxbt/rememory#readme",
+  "bugs": {
+    "url": "https://github.com/gravyxbt/rememory/issues"
+  },
+  "type": "module",
+  "bin": {
+    "rememory": "./dist/cli.js",
+    "project-memory": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "demo": "node dist/demo/run-demo.js",
+    "ui": "node dist/cli.js ui --open",
+    "ui:demo": "node dist/cli.js ui --demo --open",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  }
+}
