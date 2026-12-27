@@ -1,9 +1,10 @@
 # Rememory
 
-Local, project-scoped **stdio MCP server**, CLI, and local Web GUI that gives independent [T3 Code](https://github.com/pingdotgg/t3code) threads and providers (Codex, Gemini / Claude via Google Antigravity, Grok, Claude Code) shared, durable project memory stored outside your repositories in SQLite.
+Local, project-scoped **MCP server** (always-on background daemon over Streamable HTTP **or** on-demand stdio), CLI, and local Web GUI that gives independent [T3 Code](https://github.com/pingdotgg/t3code) threads and providers (Codex, Gemini / Claude via Google Antigravity, Grok, Claude Code) shared, durable project memory stored outside your repositories in SQLite.
 
-- **No always-running HTTP server, no external API keys, no vector DB, no extra paid model calls.**
-- **One MCP server for your whole machine (`serve --auto`):** only **6 tools total** (~2–3k tokens per fresh thread), strictly scoped by canonical `git-common-dir` + approved roots (unregistered repos are rejected with `SCOPE_UNREGISTERED`, and unrelated clones with the same folder name stay isolated).
+- **100% local, zero cloud dependencies:** no external API keys, no vector DB, no extra paid model calls.
+- **Always-on background daemon (`daemon install`):** runs quietly via `launchd` (macOS) or `systemd --user` (Linux) on `127.0.0.1:4789`, serving both the Streamable HTTP MCP endpoint (`/mcp`) and the Web GUI (`/`) from one lightweight loopback process — or use on-demand `serve --auto` over stdio if you prefer zero background processes.
+- **One MCP server for your whole machine:** only **6 tools total** (~2–3k tokens per fresh thread), strictly scoped by canonical `git-common-dir` + approved roots (unregistered repos are rejected with `SCOPE_UNREGISTERED`, and unrelated clones with the same folder name stay isolated).
 - **Two memory levels:** human-reviewed project-wide decisions/constraints vs. branch/worktree-scoped progress, test outcomes, blockers, and advisory work notices.
 
 ---
@@ -16,12 +17,10 @@ Clone this repo, open the `rememory` folder in **T3 Code** (or Codex / Antigravi
 Set up Rememory (Project Memory for T3 Code) from this repository so I can use it across independent threads without manual wiring:
 
 1. Verify Node.js >= 22.13 and Git are installed, then run `npm install`, `npm run build`, and `npm test` inside this directory. Stop and report if anything fails.
-2. Run `node dist/cli.js config --auto --json` to get the exact `project-memory` stdio server config (`serve --auto`) for my machine's absolute Node and `dist/cli.js` paths.
-3. Show me the exact change you plan to make to `~/.t3/userdata/settings.json` and ask for my approval before editing it. Once approved:
-   - Save a timestamped backup copy of `~/.t3/userdata/settings.json` first.
-   - Safely parse the JSON, merge ONLY `mcpServers["project-memory"]` (and set `"mcpGatewayEnabled": true` if not already enabled so Settings -> Tools is active on T3 Nightly), validate the resulting JSON, and write it back without dropping any existing settings.
+2. Install and start the permanent local background daemon by running `node dist/cli.js daemon install` (runs on 127.0.0.1:4789 via launchd on macOS / systemd on Linux, serving both the Streamable HTTP MCP endpoint at `http://127.0.0.1:4789/mcp` and the Web UI at `http://127.0.0.1:4789`). Verify it is healthy with `node dist/cli.js daemon status`.
+3. Configure the `project-memory` MCP server in T3 Code pointing to `http://127.0.0.1:4789/mcp` (use T3's MCP server update tool if available, or show me the exact change to `~/.t3/userdata/settings.json` from `node dist/cli.js config --http --json` and ask for my approval before editing it).
 4. Ask me which local repo path(s) I want to opt in. For each repo I approve, run `node dist/cli.js onboard "<repo-path>"` (registers the repo, auto-pins `README.md`, and adds the idempotent managed `AGENTS.md` policy block without overwriting existing content).
-5. Run `node dist/cli.js doctor` to verify the setup, then remind me to open a brand-new T3 Code thread in an onboarded repo to test it (and give me the one-line command to open the Chrome dashboard `npm run ui` if I ever want to browse or review decisions visually).
+5. Run `node dist/cli.js doctor` to verify the setup, then remind me to open a brand-new T3 Code thread in an onboarded repo to test it (and share the always-on Web UI URL `http://127.0.0.1:4789`).
 ```
 
 > **Note:** Open a **new** T3 Code thread after setup finishes—T3 Code loads updated MCP servers when a new session starts.
@@ -44,12 +43,38 @@ npm test
 # Run the self-contained PartSketch end-to-end demo (uses isolated temp dirs only)
 npm run demo
 
-# Launch the local Web GUI (127.0.0.1:4789 — never exposed to the network)
-npm run ui
+# Install and start the permanent background daemon (MCP at 127.0.0.1:4789/mcp + Web UI at 127.0.0.1:4789)
+npm run daemon:install
+npm run daemon:status
 
 # Or explore the Web GUI immediately with an isolated synthetic PartSketch sandbox
 npm run ui:demo
 ```
+
+---
+
+## Always-On Background Daemon (`rememory daemon`)
+
+Run Rememory once in the background as a lightweight loopback-only service (`127.0.0.1:4789`) instead of spawning a new stdio process on every thread:
+
+```bash
+# Install & start (macOS LaunchAgent ~/Library/LaunchAgents/com.rememory.daemon.plist, or Linux systemd --user)
+node dist/cli.js daemon install
+
+# Check status, PID, active MCP sessions, and endpoints
+node dist/cli.js daemon status
+
+# View logs / restart / uninstall cleanly
+node dist/cli.js daemon logs
+node dist/cli.js daemon restart
+node dist/cli.js daemon uninstall
+```
+
+- **MCP Endpoint:** `http://127.0.0.1:4789/mcp` (Streamable HTTP MCP with isolated per-client sessions, loopback `Host` + `Origin` DNS-rebinding protection, and automatic idle session cleanup).
+- **Web GUI:** `http://127.0.0.1:4789` (always live while the daemon runs).
+- **Health Check:** `http://127.0.0.1:4789/health`
+- **T3 Code Config:** run `node dist/cli.js config --http` to print the URL config for T3 `Settings → Tools`.
+- *(Prefer zero background processes? On-demand stdio mode via `node dist/cli.js serve --auto` and `node dist/cli.js config --auto` continues to work identically.)*
 
 ---
 

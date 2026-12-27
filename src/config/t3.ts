@@ -21,14 +21,61 @@ export function resolveStableNodePath(): string {
 }
 
 export interface T3ServerConfig {
-  mode: 'auto' | 'pinned';
+  mode: 'http' | 'auto' | 'pinned';
   serverKey: string;
+  url?: string;
   command: string;
   args: string[];
   argsOnePerLine: string;
   t3SettingsJsonSnippet: Record<string, unknown>;
   uiSteps: string[];
   versionNotes: string[];
+}
+
+export function buildT3HttpConfig(opts: { port?: number; host?: string } = {}): T3ServerConfig {
+  const host = opts.host ?? '127.0.0.1';
+  const port = opts.port ?? 4789;
+  const url = `http://${host}:${port}/mcp`;
+  const serverKey = 'project-memory';
+
+  const t3SettingsJsonSnippet = {
+    mcpServers: {
+      [serverKey]: {
+        enabled: true,
+        transport: {
+          type: 'http',
+          url,
+        },
+      },
+    },
+  };
+
+  const uiSteps = [
+    `1. Install and start the permanent background daemon once: rememory daemon install --port ${port}`,
+    `2. Open T3 Code Settings (Cmd+,) -> Labs and ensure "MCP gateway" is ON.`,
+    `3. Under Agents -> Tools (scope: "All projects"), click "Add an MCP server" -> Remote / HTTP:`,
+    `     Name: ${serverKey}`,
+    `     URL:  ${url}`,
+    `4. Click Save. Every T3 Code thread connects straight to the always-on local daemon — no per-session stdio spawning, and the Web UI is always live at http://${host}:${port}.`,
+  ];
+
+  const versionNotes = [
+    'Recommended always-on daemon mode: runs once in the background via launchd (macOS) or systemd --user (Linux).',
+    'Binds strictly to 127.0.0.1 with Host and Origin validation (loopback only, never exposed to your network).',
+    'Exposes the same 6 project-scoped tools (pm_resume, pm_search, pm_begin, pm_record, pm_checkpoint, pm_changes) with isolated per-client sessions.',
+  ];
+
+  return {
+    mode: 'http',
+    serverKey,
+    url,
+    command: '',
+    args: [],
+    argsOnePerLine: '',
+    t3SettingsJsonSnippet,
+    uiSteps,
+    versionNotes,
+  };
 }
 
 export function buildT3AutoConfig(
