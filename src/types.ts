@@ -206,6 +206,11 @@ export interface GitSnapshot {
 }
 
 export interface ScopeError extends Error {
-  code: 'SCOPE_UNREGISTERED' | 'SCOPE_AMBIGUOUS' | 'SCOPE_MISMATCH' | 'SCOPE_PATH_FORBIDDEN';
+  code:
+    | 'SCOPE_UNREGISTERED'
+    | 'SCOPE_UNRESOLVED'
+    | 'SCOPE_AMBIGUOUS'
+    | 'SCOPE_MISMATCH'
+    | 'SCOPE_PATH_FORBIDDEN';
   details?: Record<string, unknown>;
 }

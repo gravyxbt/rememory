@@ -10,6 +10,7 @@ import { ProjectMemoryStore } from '../db/store.js';
 import { collectGitEvidence } from '../git/evidence.js';
 import { listGitWorktrees } from '../git/identity.js';
 import { getAppHome, getPackageRoot, getProjectDbPath, getRegistryDbPath } from '../paths.js';
+import { HttpMcpRouter } from '../mcp/http.js';
 import {
   applyInstructionEdits,
   planInstructionEdits,
@@ -21,13 +22,16 @@ import { renderUiHtml } from './page.js';
 export interface StartUiServerOptions {
   port?: number;
   host?: string;
+  enableMcp?: boolean;
 }
 
 export interface RunningUiServer {
   server: http.Server;
   url: string;
+  mcpUrl: string | null;
   port: number;
   token: string;
+  getActiveMcpSessions: () => number;
   close: () => Promise<void>;
 }
 
@@ -116,6 +120,9 @@ export async function startUiServer(opts: StartUiServerOptions = {}): Promise<Ru
     throw new Error(`Refusing to bind Project Memory UI to non-loopback host: ${host}`);
   }
   const requestedPort = opts.port ?? 4789;
+  const enableMcp = opts.enableMcp !== false;
+  const mcpRouter = enableMcp ? new HttpMcpRouter() : null;
+  const startedAtMs = Date.now();
   const csrfToken = crypto.randomBytes(24).toString('hex');
   let boundPort = requestedPort;
 
@@ -124,6 +131,28 @@ export async function startUiServer(opts: StartUiServerOptions = {}): Promise<Ru
       const urlObj = new URL(req.url || '/', `http://127.0.0.1:${boundPort}`);
       const pathname = urlObj.pathname;
       const method = (req.method || 'GET').toUpperCase();
+
+      // Streamable HTTP MCP endpoint (/mcp)
+      if (mcpRouter && pathname === '/mcp') {
+        await mcpRouter.handleRequest(req, res, boundPort);
+        return;
+      }
+
+      // Lightweight daemon health endpoint (GET /health)
+      if (pathname === '/health' && method === 'GET') {
+        sendJson(res, 200, {
+          ok: true,
+          service: 'rememory',
+          pid: process.pid,
+          port: boundPort,
+          ui_url: `http://${host}:${boundPort}`,
+          mcp_endpoint: mcpRouter ? `http://${host}:${boundPort}/mcp` : null,
+          active_mcp_sessions: mcpRouter ? mcpRouter.activeSessionCount : 0,
+          uptime_seconds: Math.floor((Date.now() - startedAtMs) / 1000),
+          data_dir: getAppHome(),
+        });
+        return;
+      }
 
       // Enforce loopback Origin check on all API requests
       if (pathname.startsWith('/api/')) {
@@ -168,6 +197,10 @@ export async function startUiServer(opts: StartUiServerOptions = {}): Promise<Ru
           data_dir: appHome,
           data_dir_mode: homeStat ? (homeStat.mode & 0o777).toString(8) : 'missing',
           registry_db: getRegistryDbPath(),
+          pid: process.pid,
+          mcp_endpoint: mcpRouter ? `http://${host}:${boundPort}/mcp` : null,
+          active_mcp_sessions: mcpRouter ? mcpRouter.activeSessionCount : 0,
+          uptime_seconds: Math.floor((Date.now() - startedAtMs) / 1000),
         });
         return;
       }
@@ -584,8 +617,13 @@ export async function startUiServer(opts: StartUiServerOptions = {}): Promise<Ru
     server,
     port: boundPort,
     url: `http://${host}:${boundPort}`,
+    mcpUrl: mcpRouter ? `http://${host}:${boundPort}/mcp` : null,
     token: csrfToken,
+    getActiveMcpSessions: () => (mcpRouter ? mcpRouter.activeSessionCount : 0),
     close: async () => {
+      if (mcpRouter) {
+        await mcpRouter.closeAll();
+      }
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });

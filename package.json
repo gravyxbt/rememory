@@ -20,6 +20,10 @@
     "build": "tsc -p tsconfig.json",
     "test": "vitest run",
     "demo": "node dist/demo/run-demo.js",
+    "daemon:install": "node dist/cli.js daemon install",
+    "daemon:status": "node dist/cli.js daemon status",
+    "daemon:restart": "node dist/cli.js daemon restart",
+    "daemon:uninstall": "node dist/cli.js daemon uninstall",
     "ui": "node dist/cli.js ui --open",
     "ui:demo": "node dist/cli.js ui --demo --open",
     "typecheck": "tsc --noEmit"

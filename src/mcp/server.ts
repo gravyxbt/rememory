@@ -36,14 +36,15 @@ function parseFileUriToPath(uri: string): string | null {
 }
 
 export type CreateServerOptions =
-  | { mode?: 'pinned'; projectId: string }
-  | { mode: 'auto'; projectId?: undefined };
+  | { mode?: 'pinned'; projectId: string; transport?: 'stdio' | 'http' }
+  | { mode: 'auto'; projectId?: undefined; transport?: 'stdio' | 'http' };
 
 export function createProjectMemoryMcpServer(opts: CreateServerOptions): {
   server: McpServer;
   close: () => void;
 } {
   const isAutoMode = opts.mode === 'auto';
+  const isHttpTransport = opts.transport === 'http';
   const pinnedProjectId = isAutoMode ? null : opts.projectId;
   const registry = new ProjectRegistry();
   const stores = new Map<string, ProjectMemoryStore>();
@@ -184,6 +185,13 @@ export function createProjectMemoryMcpServer(opts: CreateServerOptions): {
       const resolved = registry.resolveRegisteredProjectForCandidates([envCheckout]);
       lastAutoBoundProjectId = resolved.project.project_id;
       return { ...resolved, resolutionNote: 'auto-scoped via PROJECT_MEMORY_CHECKOUT' };
+    }
+
+    if (isHttpTransport) {
+      throw makeScopeError(
+        'SCOPE_UNRESOLVED',
+        'Rememory is running in shared HTTP daemon mode and cannot infer your workspace from process.cwd(). Pass checkout_hint (the absolute path of your current repository or registered folder) to pm_resume.',
+      );
     }
 
     // Check process.cwd() (T3 launches stdio MCP servers with cwd set to the active workspace in most routes)

@@ -4,7 +4,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { compileBrief } from './brief/compiler.js';
-import { buildT3AutoConfig, buildT3Config, resolveStableNodePath } from './config/t3.js';
+import { buildT3AutoConfig, buildT3Config, buildT3HttpConfig, resolveStableNodePath } from './config/t3.js';
+import {
+  DEFAULT_DAEMON_PORT,
+  getDaemonStatus,
+  installDaemon,
+  readDaemonLogs,
+  restartDaemon,
+  uninstallDaemon,
+} from './daemon/manager.js';
 import { ProjectRegistry } from './db/registry.js';
 import { ProjectMemoryStore } from './db/store.js';
 import { createPartSketchFixtures } from './fixtures/partsketch.js';
@@ -91,13 +99,20 @@ Usage:
   rememory <command> [options]
 
 Commands:
+  daemon install [--port 4789] [--dry-run]     Install & start always-on background daemon (launchd on macOS, systemd on Linux)
+  daemon status [--port 4789] [--json]         Check background daemon status, PID, MCP URL, and Web UI health
+  daemon restart [--port 4789]                 Restart the installed background daemon
+  daemon uninstall [--port 4789] [--dry-run]   Stop and remove the background daemon service
+  daemon logs [--lines 50]                     Print recent daemon stdout/stderr logs
+  serve --http [--port 4789] [--host 127.0.0.1]
+                                               Run unified Streamable HTTP MCP (/mcp) + Web UI (/) server in foreground
   serve --auto | --project <projectId>         Run stdio MCP server (auto-scoped for registered repos, or pinned to one project)
   onboard <path> [--name <n>] [--kind git|folder] [--approve-root <dir>]... [--routes codex|antigravity|all] [--no-instructions] [--dry-run]
                                                One-step project opt-in: register, pin README.md, and install managed AGENTS.md policy
   register <path> [--name <n>] [--kind git|folder] [--approve-root <dir>]... [--pin <doc>]... [--dry-run]
   approve-root <projectId> <dir> [--label <l>] Approve an additional root (e.g. parent dir for linked worktrees)
   list [--all]                                 List registered projects
-  config [--auto | <projectId>] [--format all|ui|json]
+  config [--http | --auto | <projectId>] [--port 4789] [--format all|ui|json]
                                                Generate copyable T3 Settings -> Tools config (never edits live T3 files)
   instructions <projectId> [--target <dir>] [--routes all|codex|antigravity|grok|claude] [--install] [--rollback] [--dry-run]
   hooks <projectId> [--target <dir>] [--provider claude|grok] [--install] [--rollback] [--dry-run]
@@ -127,16 +142,120 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (cmd === 'daemon') {
+    const sub = positional[1] ?? 'status';
+    const port = Number.parseInt(getStringFlag(flags, 'port') ?? String(DEFAULT_DAEMON_PORT), 10);
+    const dryRun = getBoolFlag(flags, 'dry-run');
+    const jsonOut = getBoolFlag(flags, 'json');
+
+    if (sub === 'install') {
+      const res = await installDaemon({ port, dryRun });
+      if (jsonOut) {
+        process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+      } else if (res.dryRun) {
+        process.stdout.write(`[DRY-RUN] Would write service file: ${res.paths.serviceFile}\n\n${res.serviceContent}`);
+      } else {
+        process.stdout.write(`Installed and started Rememory background daemon.\n`);
+        process.stdout.write(`  Service:  ${res.paths.serviceFile}\n`);
+        process.stdout.write(`  Running:  ${res.status?.running ? 'yes' : 'no'}${res.status?.pid ? ` (PID ${res.status.pid})` : ''}\n`);
+        process.stdout.write(`  MCP URL:  ${res.paths.mcpUrl}\n`);
+        process.stdout.write(`  Web UI:   ${res.paths.uiUrl}\n`);
+        process.stdout.write(`  Logs:     ${res.paths.stdoutLog}\n`);
+      }
+      return;
+    }
+
+    if (sub === 'uninstall') {
+      const res = await uninstallDaemon({ port, dryRun });
+      if (jsonOut) {
+        process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+      } else {
+        process.stdout.write(
+          `${res.dryRun ? '[DRY-RUN] ' : ''}${res.removed ? 'Removed' : 'Not installed:'} ${res.serviceFile}\n`,
+        );
+      }
+      return;
+    }
+
+    if (sub === 'restart') {
+      const status = await restartDaemon(port);
+      if (jsonOut) {
+        process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
+      } else {
+        process.stdout.write(
+          `Restarted Rememory daemon: running=${status.running}${status.pid ? ` (PID ${status.pid})` : ''} | MCP=${status.mcpUrl} | UI=${status.uiUrl}\n`,
+        );
+      }
+      return;
+    }
+
+    if (sub === 'logs') {
+      const lines = Number.parseInt(getStringFlag(flags, 'lines') ?? '50', 10);
+      const logs = readDaemonLogs({ port, lines });
+      if (jsonOut) {
+        process.stdout.write(`${JSON.stringify(logs, null, 2)}\n`);
+      } else {
+        process.stdout.write(`=== stdout (${logs.stdoutPath}) ===\n${logs.stdout || '(empty)'}\n\n`);
+        process.stdout.write(`=== stderr (${logs.stderrPath}) ===\n${logs.stderr || '(empty)'}\n`);
+      }
+      return;
+    }
+
+    if (sub === 'status') {
+      const status = await getDaemonStatus(port);
+      if (jsonOut) {
+        process.stdout.write(`${JSON.stringify(status, null, 2)}\n`);
+      } else {
+        process.stdout.write(`=== Rememory Background Daemon ===\n`);
+        process.stdout.write(`  Installed: ${status.installed ? 'yes' : 'no'} (${status.serviceFile})\n`);
+        process.stdout.write(`  Running:   ${status.running ? 'yes' : 'no'}${status.pid ? ` (PID ${status.pid})` : ''}\n`);
+        process.stdout.write(`  MCP URL:   ${status.mcpUrl}\n`);
+        process.stdout.write(`  Web UI:    ${status.uiUrl}\n`);
+        if (status.health) {
+          process.stdout.write(`  Sessions:  ${status.health.active_mcp_sessions ?? 0} active MCP session(s)\n`);
+          process.stdout.write(`  Uptime:    ${status.health.uptime_seconds ?? 0}s\n`);
+        }
+        process.stdout.write(`  Logs:      ${status.stdoutLog}\n`);
+      }
+      return;
+    }
+
+    throw new Error(`Unknown daemon subcommand: ${sub}. Use install|status|restart|uninstall|logs.`);
+  }
+
   if (cmd === 'serve') {
+    const httpMode = getBoolFlag(flags, 'http');
     const autoMode = getBoolFlag(flags, 'auto');
     const projectId = getStringFlag(flags, 'project');
-    if (autoMode && projectId) {
-      process.stderr.write('ERROR: serve accepts either --auto OR --project <projectId>, not both\n');
+    const modeCount = [httpMode, autoMode, Boolean(projectId)].filter(Boolean).length;
+    if (modeCount > 1) {
+      process.stderr.write('ERROR: serve accepts only one of --http, --auto, or --project <projectId>\n');
       process.exit(1);
     }
-    if (!autoMode && !projectId) {
-      process.stderr.write('ERROR: serve requires --auto or --project <projectId>\n');
+    if (modeCount === 0) {
+      process.stderr.write('ERROR: serve requires --http, --auto, or --project <projectId>\n');
       process.exit(1);
+    }
+    if (httpMode) {
+      const port = Number.parseInt(getStringFlag(flags, 'port') ?? String(DEFAULT_DAEMON_PORT), 10);
+      const host = getStringFlag(flags, 'host') ?? '127.0.0.1';
+      const running = await startUiServer({ port, host, enableMcp: true });
+      process.stdout.write(`Rememory daemon listening on ${running.url}\n`);
+      process.stdout.write(`  MCP endpoint: ${running.mcpUrl}\n`);
+      process.stdout.write(`  Web UI:       ${running.url}\n`);
+      process.stdout.write(`  Data dir:     ${getAppHome()}\n`);
+
+      let closing = false;
+      const shutdown = async () => {
+        if (closing) return;
+        closing = true;
+        await running.close();
+        process.exit(0);
+      };
+      process.on('SIGINT', () => { void shutdown(); });
+      process.on('SIGTERM', () => { void shutdown(); });
+      await new Promise(() => {});
+      return;
     }
     await runStdioMcpServer(autoMode ? { mode: 'auto' } : { mode: 'pinned', projectId: projectId! });
     return;
@@ -462,18 +581,24 @@ async function main(): Promise<void> {
       }
 
       case 'config': {
-        const autoFlag = getBoolFlag(flags, 'auto') || positional[1] === '--auto' || !positional[1];
-        const cfg = autoFlag
-          ? buildT3AutoConfig()
-          : (() => {
-              const projectId = positional[1]!;
-              const project = registry.getProject(projectId);
-              if (!project) throw new Error(`Unknown project ID: ${projectId}`);
-              return buildT3Config(project);
-            })();
-        const titleLabel = autoFlag
-          ? 'Global Auto-Scoped Server (ONE-TIME setup for all opted-in projects)'
-          : `Pinned Project (${positional[1]})`;
+        const httpFlag = getBoolFlag(flags, 'http') || positional[1] === '--http';
+        const autoFlag = getBoolFlag(flags, 'auto') || positional[1] === '--auto';
+        const port = Number.parseInt(getStringFlag(flags, 'port') ?? String(DEFAULT_DAEMON_PORT), 10);
+        const targetProjectId = !httpFlag && !autoFlag ? positional[1] : undefined;
+        const cfg = httpFlag
+          ? buildT3HttpConfig({ port })
+          : targetProjectId
+            ? (() => {
+                const project = registry.getProject(targetProjectId);
+                if (!project) throw new Error(`Unknown project ID: ${targetProjectId}`);
+                return buildT3Config(project);
+              })()
+            : buildT3AutoConfig();
+        const titleLabel = httpFlag
+          ? `Always-On Local Background Daemon (HTTP MCP at ${cfg.url})`
+          : targetProjectId
+            ? `Pinned Project (${targetProjectId})`
+            : 'Global Auto-Scoped Stdio Server (ONE-TIME setup for all opted-in projects)';
         const fmt = getStringFlag(flags, 'format') ?? 'all';
         if (jsonOutput || fmt === 'json') {
           process.stdout.write(`${JSON.stringify(cfg.t3SettingsJsonSnippet, null, 2)}\n`);
@@ -482,7 +607,11 @@ async function main(): Promise<void> {
         } else {
           process.stdout.write(`=== T3 Code Settings -> Tools: ${titleLabel} ===\n\n`);
           process.stdout.write(`${cfg.uiSteps.join('\n')}\n\n`);
-          process.stdout.write(`Arguments (one per line for T3 Code UI):\n${cfg.argsOnePerLine}\n\n`);
+          if (cfg.url) {
+            process.stdout.write(`MCP Endpoint URL:\n${cfg.url}\n\n`);
+          } else {
+            process.stdout.write(`Arguments (one per line for T3 Code UI):\n${cfg.argsOnePerLine}\n\n`);
+          }
           process.stdout.write(`Copyable JSON snippet (for reference; never auto-written to ~/.t3/userdata/settings.json):\n`);
           process.stdout.write(`${JSON.stringify(cfg.t3SettingsJsonSnippet, null, 2)}\n\n`);
           process.stdout.write(`Version & compatibility notes:\n`);
